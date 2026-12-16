@@ -1,0 +1,124 @@
+import json
+from pathlib import Path
+
+from shared.utils.gallery_sources import GALLERY_SOURCES, VIDEO
+from shared.utils.media_library import MediaLibraryStore, TRASH_RETENTION_DAYS
+from shared.utils.workspaces import WorkspaceStore
+from plugins.library.plugin import MediaLibraryPlugin
+
+
+def _workspace_store(root, media_by_name):
+    workspaces = WorkspaceStore(root)
+    workspace_id = workspaces.catalog()[0]["id"]
+    gallery = {"current_gallery_source": VIDEO.id, "selected_video_time": None}
+    for source in GALLERY_SOURCES:
+        paths = media_by_name.get(source.id, [])
+        gallery[source.files_key] = paths
+        gallery[source.settings_key] = [{} for _ in paths]
+        gallery[source.selected_key] = len(paths) - 1
+        gallery[source.last_selected_key] = True
+    workspaces.save(workspace_id, gallery)
+    return workspaces
+
+
+def _write_video(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"video")
+    path.with_suffix(".json").write_text('{"prompt":"test"}', encoding="utf-8")
+    sidecar = path.with_name(path.stem + "_captions.vtt")
+    sidecar.write_text("captions", encoding="utf-8")
+    path.with_name(path.name + ".wangp-files.json").write_text(
+        json.dumps(["_captions.vtt"]), encoding="utf-8"
+    )
+    return path
+
+
+def test_library_indexes_media_across_workspaces_and_deduplicates_paths(tmp_path):
+    media = _write_video(tmp_path / "outputs" / "clip.mp4")
+    audio = tmp_path / "outputs" / "sound.wav"
+    audio.write_bytes(b"audio")
+    workspaces = _workspace_store(tmp_path / "workspaces", {"video": [str(media)]})
+    second_id = workspaces.create("Second")
+    second = {"current_gallery_source": VIDEO.id, "selected_video_time": None}
+    for source in GALLERY_SOURCES:
+        paths = [str(media)] if source is VIDEO else ([str(audio)] if source.id == "audio" else [])
+        second[source.files_key] = paths
+        second[source.settings_key] = [{} for _ in paths]
+        second[source.selected_key] = len(paths) - 1
+        second[source.last_selected_key] = True
+    workspaces.save(second_id, second)
+
+    items = MediaLibraryStore(tmp_path / "library").media_items(workspaces)
+
+    assert {item["name"] for item in items} == {"clip.mp4", "sound.wav"}
+    clip = next(item for item in items if item["name"] == "clip.mp4")
+    assert len(clip["workspaces"]) == 2
+
+
+def test_trash_and_restore_moves_media_bundle_including_companion_ledger(tmp_path):
+    media = _write_video(tmp_path / "outputs" / "clip.mp4")
+    workspaces = _workspace_store(tmp_path / "workspaces", {"video": [str(media)]})
+    store = MediaLibraryStore(tmp_path / "library")
+    item = store.media_items(workspaces)[0]
+
+    trashed = store.trash_media(workspaces, [item["id"]])[0]
+
+    assert not media.exists()
+    assert not media.with_suffix(".json").exists()
+    assert not media.with_name(media.stem + "_captions.vtt").exists()
+    assert not media.with_name(media.name + ".wangp-files.json").exists()
+    assert store.trash_items()[0]["id"] == trashed["id"]
+
+    store.restore(trashed["id"])
+
+    assert media.read_bytes() == b"video"
+    assert media.with_suffix(".json").is_file()
+    assert media.with_name(media.stem + "_captions.vtt").is_file()
+    assert media.with_name(media.name + ".wangp-files.json").is_file()
+    assert store.trash_items() == []
+
+
+def test_collection_delete_trashes_only_collection_copies(tmp_path):
+    media = _write_video(tmp_path / "outputs" / "clip.mp4")
+    workspaces = _workspace_store(tmp_path / "workspaces", {"video": [str(media)]})
+    store = MediaLibraryStore(tmp_path / "library")
+    item = store.media_items(workspaces)[0]
+
+    collection = store.create_collection(workspaces, "Favorites", [item["id"]])
+    copied = collection["items"][0]["path"]
+    assert copied != str(media)
+    assert media.is_file()
+    assert copied and Path(copied).is_file()
+
+    trashed = store.trash_collection(collection["id"])
+
+    assert media.is_file()
+    assert store.collections() == []
+    assert store.trash_items()[0]["id"] == trashed["id"]
+    restored = store.restore(trashed["id"])
+
+    assert restored == {"kind": "collection", "name": "Favorites"}
+    assert store.collection(collection["id"])["items"][0]["path"] == copied
+    assert media.is_file()
+
+
+def test_trash_purges_at_fifteen_day_boundary(tmp_path):
+    media = _write_video(tmp_path / "outputs" / "clip.mp4")
+    workspaces = _workspace_store(tmp_path / "workspaces", {"video": [str(media)]})
+    store = MediaLibraryStore(tmp_path / "library")
+    item = store.media_items(workspaces)[0]
+    trashed = store.trash_media(workspaces, [item["id"]])[0]
+    record_path = store._trash_dir(trashed["id"]) / "record.json"
+    record = store._read_json(record_path)
+    record["deleted_at"] = 100
+    store._write_json(record_path, record)
+
+    assert store.purge_expired(now=100 + TRASH_RETENTION_DAYS * 86400 - 1) == []
+    assert store.purge_expired(now=100 + TRASH_RETENTION_DAYS * 86400) == [trashed["id"]]
+    assert store.trash_items() == []
+
+
+def test_selection_parser_accepts_sidebar_ids_envelope():
+    assert MediaLibraryPlugin._parse_ids(
+        json.dumps({"ids": ["media-one", "media-one", "media-two"], "nonce": 1})
+    ) == ["media-one", "media-two"]

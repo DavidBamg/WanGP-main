@@ -1,0 +1,28 @@
+/* Copyright (c) 2026 DeepBeepMeep - part of WanGP, WanGP Community License 2.0 (see LICENSE.txt) */
+/* Monochrome palette for saved Classic Gradio theme preferences. */
+.wangp-studio-scope {
+    --studio-surface: #ffffff;
+    --studio-input: #ffffff;
+    --studio-border: #b7b7b7;
+    --studio-label: #171717;
+    --studio-accent: #111111;
+    --studio-soft: #ededed;
+    --studio-button: #111111;
+    --studio-button-hover: #333333;
+    --studio-button-text: #ffffff;
+    --studio-disabled: #edf0f3;
+    --studio-disabled-text: #74808d;
+}
+.dark .wangp-studio-scope {
+    --studio-surface: #111111;
+    --studio-input: #090909;
+    --studio-border: #4a4a4a;
+    --studio-label: #f0f0f0;
+    --studio-accent: #d0d0d0;
+    --studio-soft: #242424;
+    --studio-button: #383838;
+    --studio-button-hover: #4a4a4a;
+    --studio-button-text: #ffffff;
+    --studio-disabled: #222222;
+    --studio-disabled-text: #a0a0a0;
+}
