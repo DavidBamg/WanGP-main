@@ -66,6 +66,9 @@ class AppBar:
         css_path = str((ASSETS / "app_bar.css").resolve())
         self.root.head += f'<script>window.WanGPAppBarCssPath={json.dumps(css_path)};</script>'
         self.root.head += f'<script>{ASSETS.joinpath("app_bar.js").read_text(encoding="utf-8")}</script>'
+        local_preview = ASSETS.parents[1] / ".local" / "ui_preview.js"
+        if local_preview.is_file():
+            self.root.head += f'<script>{local_preview.read_text(encoding="utf-8")}</script>'
         self.root.load(fn=None, js="() => {" + ASSETS.joinpath("app_navigation.js").read_text(encoding="utf-8") + "window.WanGPAppBar.refresh(); }")
         self.route.change(fn=None, inputs=[self.route], js="(value) => window.WanGPAppBar.commitRoute(value)")
         self.visited.change(fn=None, inputs=[self.visited], js="(value) => window.WanGPAppBar.visited(value)")

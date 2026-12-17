@@ -49,7 +49,7 @@ def has_image_file_extension(filename):
 def has_audio_file_extension(filename):
     filename = strip_virtual_media_suffix(filename)
     extension = os.path.splitext(filename)[-1].lower()
-    return extension in [".wav", ".mp3", ".aac", ".flac"]
+    return extension in [".wav", ".mp3", ".aac", ".flac", ".m4a", ".ogg", ".opus", ".wma"]
 
 
 def has_mesh_file_extension(filename):

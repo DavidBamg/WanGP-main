@@ -531,8 +531,14 @@
         commitSidebarOrder(list);
         layout();
     });
-    document.addEventListener('click', event => {
+    document.addEventListener('pointerdown', event => {
         const shell = host();
+        const panel = shell?.querySelector('[data-runtime-panel]');
+        if (panel && !panel.hidden
+            && !panel.contains(event.target)
+            && !event.target.closest?.('[data-runtime-toggle]')) {
+            panel.hidden = true;
+        }
         if (!shell || window.innerWidth > 900 || shell.contains(event.target)) return;
         if (document.documentElement.classList.contains('wangp-sidebar-auto-hidden')) return;
         autoHiddenDismissed = false;

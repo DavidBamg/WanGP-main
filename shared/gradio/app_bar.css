@@ -2058,15 +2058,23 @@ html.wangp-sidebar-collapsed .wangp-workspace-header {
 }
 
 /* Keep the bottom controls aligned and the compact app label on one line. */
+#wangp-app-bar .app-bar {
+    padding-right: 0 !important;
+}
+#wangp-app-bar .app-bar-bottom {
+    box-sizing: border-box;
+    padding-right: 6px !important;
+    padding-left: 6px !important;
+}
 #wangp-app-bar .app-bar-grid {
     display: grid !important;
     width: 100% !important;
     align-self: stretch !important;
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    grid-template-rows: repeat(2, 48px) !important;
+    grid-auto-rows: minmax(3rem, auto) !important;
     justify-content: stretch !important;
     align-items: stretch !important;
-    gap: 6px 12px !important;
+    gap: 0.375rem 0.75rem !important;
     margin: 0 !important;
 }
 #wangp-app-bar .app-bar-grid > [data-app-route="plugin_configuration"] {
@@ -2093,34 +2101,48 @@ html.wangp-sidebar-collapsed .wangp-workspace-header {
     display: grid !important;
     width: 100% !important;
     min-width: 0 !important;
-    height: 48px !important;
-    min-height: 48px !important;
-    grid-template-rows: 22px 14px !important;
+    min-height: 3rem !important;
+    margin: 0 !important;
+    position: relative !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: 1.375rem auto !important;
     align-content: center !important;
     justify-items: center !important;
-    gap: 2px !important;
-    padding: 3px 0 !important;
+    gap: 0.125rem !important;
+    padding: 0.1875rem 0 !important;
     text-align: center !important;
 }
+#wangp-app-bar .app-bar-grid > .app-bar-link svg,
 #wangp-app-bar .app-bar-grid > [data-theme-toggle] svg {
-    justify-self: center !important;
+    grid-column: 1 !important;
+    grid-row: 1 !important;
+    width: 1.25rem !important;
+    height: 1.25rem !important;
     align-self: center !important;
+    justify-self: center !important;
 }
 #wangp-app-bar .app-bar-grid .app-bar-label {
+    position: absolute !important;
+    left: 50% !important;
+    bottom: 0.1875rem !important;
     display: block !important;
-    grid-row: 2 !important;
-    width: 100% !important;
-    max-width: 100% !important;
+    width: max-content !important;
+    max-width: calc(100% - 0.25rem) !important;
     overflow: visible !important;
-    font-size: 10px !important;
-    line-height: 12px !important;
+    font-size: clamp(0.625rem, 0.8vw, 0.75rem) !important;
+    line-height: 1rem !important;
     text-align: center !important;
     white-space: nowrap !important;
+    transform: translateX(-50%) !important;
+}
+#wangp-app-bar .app-bar-grid .app-bar-label::after {
+    display: none !important;
+    content: none !important;
 }
 #wangp-app-bar .app-bar-grid .app-bar-label > span {
-    display: inline-block !important;
+    display: block !important;
     width: max-content !important;
-    max-width: none !important;
+    max-width: 100% !important;
     overflow: visible !important;
     text-align: center !important;
     white-space: nowrap !important;
@@ -2177,6 +2199,42 @@ html.wangp-sidebar-collapsed .wangp-workspace-header {
     aspect-ratio: auto;
 }
 
+body:has(#wangp-library-content .wangp-library-empty-state) .wangp-library-heading,
+body:has(#wangp-library-content .wangp-library-empty-state) .wangp-library-description,
+body:has(#wangp-library-content .wangp-library-empty-state) .wangp-library-collections {
+    display: none !important;
+}
+.wangp-library-empty-state {
+    display: grid;
+    min-height: min(68dvh, 42rem);
+    padding: clamp(1.25rem, 5vw, 3rem);
+    place-content: center;
+    justify-items: center;
+    gap: clamp(0.75rem, 2vw, 1.25rem);
+    color: var(--body-text-color);
+    text-align: center;
+}
+.wangp-library-empty-state p {
+    margin: 0;
+    font-size: clamp(1rem, 2vw, 1.25rem);
+    font-weight: 500;
+}
+.wangp-library-empty-eyes {
+    width: clamp(8rem, 22vw, 13rem);
+    max-width: 100%;
+    height: auto;
+}
+.wangp-library-eye-pupil {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: wangp-library-look 3.2s ease-in-out infinite;
+}
+.wangp-library-eye-pupil-second { animation-delay: 80ms; }
+@keyframes wangp-library-look {
+    0%, 15%, 70%, 100% { transform: translateX(0); }
+    35%, 50% { transform: translateX(-8px); }
+}
+
 html.wangp-sidebar-collapsed #wangp-app-bar,
 html.wangp-sidebar-auto-hidden #wangp-app-bar {
     border: 0 !important;
@@ -2205,6 +2263,13 @@ html.wangp-sidebar-auto-hidden .wangp-workspace-header {
     left: 0 !important;
 }
 @media (max-width: 900px) {
+    #wangp-app-bar {
+        width: min(22rem, 56vw) !important;
+        min-width: min(22rem, 56vw) !important;
+    }
+    #wangp-app-bar .app-bar {
+        width: 100% !important;
+    }
     #wangp-app-bar .app-bar-grid {
         width: 100% !important;
         grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
@@ -2215,7 +2280,108 @@ html.wangp-sidebar-auto-hidden .wangp-workspace-header {
         background: transparent !important;
     }
     .wangp-runtime-panel {
-        width: min(176px, calc(100vw - 16px));
+        width: clamp(10rem, 42vw, 18rem);
         right: 100%;
+    }
+}
+
+.gradio-container > main.app {
+    padding-top: 3.5rem !important;
+}
+.wangp-workspace-header {
+    height: 3.5rem;
+}
+.wangp-runtime-indicator {
+    width: clamp(2.5rem, 4vw, 3.375rem);
+    height: clamp(2.5rem, 4vw, 3.375rem);
+    margin: 0 !important;
+    font-size: clamp(0.5rem, 0.65vw, 0.625rem);
+}
+.wangp-runtime-panel {
+    top: calc(100% - 0.125rem);
+    right: calc(100% - 0.125rem);
+    width: clamp(10rem, 22vw, 18rem);
+    max-height: calc(100dvh - 4.5rem);
+    overflow: hidden;
+    padding: clamp(0.375rem, 1vw, 0.625rem);
+    background: var(--block-background-fill);
+    color: var(--body-text-color);
+}
+.dark .wangp-runtime-panel {
+    background: var(--block-background-fill);
+    color: var(--body-text-color);
+}
+.wangp-runtime-model {
+    display: -webkit-box;
+    margin: 0 0 0.25rem;
+    overflow: hidden;
+    font-size: clamp(0.75rem, 1.1vw, 0.9375rem);
+    line-height: 1.15;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+.wangp-runtime-session {
+    gap: 0.375rem;
+    margin: 0.25rem 0;
+    font-size: clamp(0.625rem, 0.8vw, 0.75rem);
+}
+.wangp-runtime-dot {
+    flex: 0 0 auto;
+    width: 0.875rem;
+    height: 0.875rem;
+    box-sizing: border-box;
+}
+.wangp-runtime-panel p {
+    margin: 0.1875rem 0;
+    font-size: clamp(0.5625rem, 0.75vw, 0.6875rem);
+    line-height: 1.2;
+}
+.wangp-runtime-stop {
+    width: 78%;
+    margin: 0.375rem auto;
+    padding: 0.25rem 0.375rem;
+    font-size: clamp(0.625rem, 0.8vw, 0.75rem);
+}
+.wangp-runtime-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.25rem 0.375rem;
+    margin-top: 0.375rem;
+    padding: 0.375rem;
+    font-size: clamp(0.5625rem, 0.72vw, 0.6875rem);
+    line-height: 1.15;
+}
+.wangp-runtime-metrics > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.wangp-runtime-skeleton {
+    gap: 0.5rem;
+    padding: 0.375rem;
+}
+.wangp-runtime-skeleton span {
+    height: 1.5rem;
+}
+.wangp-runtime-skeleton span:first-child {
+    height: 2rem;
+}
+@media (max-width: 900px) {
+    .gradio-container > main.app {
+        padding-top: 3.5rem !important;
+    }
+    .wangp-workspace-header {
+        height: 3.5rem;
+    }
+    .wangp-runtime-panel {
+        width: clamp(10rem, 42vw, 18rem);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .wangp-library-eye-pupil {
+        animation: none;
+    }
+}
+@media (max-width: 900px) {
+    #wangp-app-bar .app-bar-bottom {
+        right: 0 !important;
     }
 }

@@ -87,7 +87,7 @@ class MediaLibraryStore:
                             "id": media_id,
                             "path": media_path,
                             "name": path.name,
-                            "kind": get_media_kind(media_path),
+                            "kind": get_media_kind(media_path) or source.kinds[-1],
                             "workspaces": [],
                             "modified": path.stat().st_mtime,
                             "favorite": media_id in favorites,

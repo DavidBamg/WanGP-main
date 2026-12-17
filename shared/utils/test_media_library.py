@@ -89,6 +89,17 @@ def test_library_indexes_saved_generation_settings(tmp_path):
     assert item["settings"] == {"model_type": "test-model", "prompt": "test prompt"}
 
 
+def test_library_uses_gallery_kind_for_wangp_world_outputs(tmp_path):
+    world = tmp_path / "outputs" / "world-output"
+    world.parent.mkdir(parents=True)
+    world.write_bytes(b"world")
+    workspaces = _workspace_store(tmp_path / "workspaces", {"world": [str(world)]})
+
+    item = MediaLibraryStore(tmp_path / "library").media_items(workspaces)[0]
+
+    assert item["kind"] == "world"
+
+
 def test_trash_and_restore_moves_media_bundle_including_companion_ledger(tmp_path):
     media = _write_video(tmp_path / "outputs" / "clip.mp4")
     workspaces = _workspace_store(tmp_path / "workspaces", {"video": [str(media)]})

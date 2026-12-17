@@ -118,7 +118,17 @@ class MediaLibraryPlugin(WAN2GPPlugin):
         store.purge_expired()
         media = store.media_items(self._workspace_store(state))
         if not media:
-            return '<section class="wangp-library"><p class="wangp-library-empty">No saved media found across your workspaces.</p></section>'
+            return (
+                '<section class="wangp-library-empty-state" role="status">'
+                '<svg class="wangp-library-empty-eyes" viewBox="0 0 120 76" aria-hidden="true">'
+                '<ellipse cx="37" cy="38" rx="29" ry="33" fill="none" stroke="currentColor" stroke-width="4"/>'
+                '<ellipse cx="83" cy="38" rx="29" ry="33" fill="none" stroke="currentColor" stroke-width="4"/>'
+                '<ellipse class="wangp-library-eye-pupil" cx="45" cy="38" rx="8" ry="12" fill="currentColor"/>'
+                '<ellipse class="wangp-library-eye-pupil wangp-library-eye-pupil-second" cx="91" cy="38" rx="8" ry="12" fill="currentColor"/>'
+                '</svg>'
+                '<p>Nothing to see, start creating or drop media</p>'
+                '</section>'
+            )
         cards = "".join(self._media_card(item, picker=picker) for item in media)
         return (
             f'<section class="wangp-library{" is-picker" if picker else ""}" id="wangp-library-grid">'
@@ -165,8 +175,11 @@ class MediaLibraryPlugin(WAN2GPPlugin):
         initial_state = self.state.value
         store = self._store(initial_state)
         choices = self._collection_choices(store)
-        gr.Markdown("# Library")
-        gr.Markdown("Saved video, image, audio, and other media from all workspaces.")
+        gr.Markdown("# Library", elem_classes=["wangp-library-heading"])
+        gr.Markdown(
+            "Saved video, image, audio, and other media from all workspaces.",
+            elem_classes=["wangp-library-description"],
+        )
         self.library_mode_state = gr.State(False)
         self.library_selection_state = gr.State([])
         self.library_content = gr.HTML(
@@ -198,16 +211,17 @@ class MediaLibraryPlugin(WAN2GPPlugin):
                 )
                 self.confirm_add_button = gr.Button("Add Selected Media")
 
-        gr.Markdown("### Collections")
-        with gr.Row():
-            self.collection_dropdown = gr.Dropdown(
-                label="Your collections",
-                choices=choices,
-                value=None,
-                scale=2,
-            )
-            self.delete_collection_button = gr.Button("Move Collection to Trash")
-        self.collection_detail = gr.HTML()
+        with gr.Column(elem_classes=["wangp-library-collections"]):
+            gr.Markdown("### Collections")
+            with gr.Row():
+                self.collection_dropdown = gr.Dropdown(
+                    label="Your collections",
+                    choices=choices,
+                    value=None,
+                    scale=2,
+                )
+                self.delete_collection_button = gr.Button("Move Collection to Trash")
+            self.collection_detail = gr.HTML()
 
         self.library_action_input.change(
             fn=self._handle_library_action,
