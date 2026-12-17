@@ -50,27 +50,65 @@ class MediaLibraryPlugin(WAN2GPPlugin):
     def _preview(cls, path, kind):
         url = html.escape(cls._file_url(path), quote=True)
         if kind == "video":
-            return f'<video src="{url}" controls muted preload="metadata"></video>'
+            return f'<video src="{url}" muted playsinline loop preload="metadata" data-preview-video></video>'
         if kind == "image":
             return f'<img src="{url}" alt="" loading="lazy">'
         if kind == "audio":
-            return f'<audio src="{url}" controls preload="none"></audio>'
-        label = "3D" if kind == "3d" else "APP" if kind == "app" else "WORLD"
-        return f'<div class="wangp-library-placeholder" aria-label="{label}">{label}</div>'
+            return f'<div class="wangp-library-placeholder" data-kind="audio" aria-label="Audio waveform">{icon("audio")}</div><audio src="{url}" preload="none" data-library-audio></audio>'
+        if kind == "3d":
+            return f'<div class="wangp-library-placeholder" data-kind="3d" aria-label="3D geometry">{icon("cube")}</div>'
+        if kind == "world":
+            return f'<div class="wangp-library-placeholder" data-kind="world" aria-label="Interactive world geometry">{icon("world")}</div>'
+        return f'<div class="wangp-library-placeholder" data-kind="app" aria-label="App">{icon("app")}</div>'
 
     @classmethod
     def _media_card(cls, item, *, picker=False):
         name = html.escape(item["name"])
         kind = html.escape(item["kind"].upper())
         workspaces = html.escape(", ".join(item["workspaces"]))
+        media_id = html.escape(item.get("id", ""), quote=True)
+        media_path = html.escape(item.get("path", ""), quote=True)
         checkbox = (
             f'<label class="wangp-library-select"><input type="checkbox" data-library-select="{item["id"]}">'
             '<span>Select</span></label>'
             if picker else ""
         )
+        type_icon = {
+            "video": "play",
+            "image": "image",
+            "audio": "audio",
+            "3d": "cube",
+            "world": "world",
+            "app": "app",
+        }.get(item["kind"], "app")
+        play_badge = (
+            f'<span class="wangp-library-play-badge" aria-hidden="true">{icon("play")}</span>'
+            if item["kind"] == "video"
+            else ""
+        )
+        favorite = bool(item.get("favorite"))
+        actions = ""
+        if not picker and media_id:
+            actions = (
+                '<span class="wangp-library-type" title="' + kind + '" aria-label="' + kind + '">' + icon(type_icon) + '</span>'
+                '<div class="wangp-library-actions">'
+                f'<button type="button" class="{"is-favorite" if favorite else ""}" data-library-action="favorite" aria-label="{"Remove from" if favorite else "Add to"} favorites" aria-pressed="{str(favorite).lower()}">{icon("heart")}</button>'
+                f'<button type="button" data-library-action="reuse" aria-label="Reuse prompt" title="Reuse prompt" {"disabled" if not item.get("settings") else ""}>{icon("reuse")}</button>'
+                '<button type="button" data-library-menu-toggle aria-label="More options" title="More options">' + icon("more") + '</button>'
+                '</div>'
+                '<div class="wangp-library-menu" hidden>'
+                '<button type="button" data-library-action="trash">Move to Trash</button>'
+                '<button type="button" data-library-download-toggle>Download</button>'
+                '<div class="wangp-library-download-options" hidden>'
+                f'<a href="{html.escape(cls._file_url(item["path"]), quote=True)}" download="{name}">Original</a>'
+                '<button type="button" disabled title="Upscaling is not available for Library items yet.">Upscaling unavailable</button>'
+                '</div></div>'
+            )
         return (
-            f'<article class="wangp-library-card">{checkbox}'
+            f'<article class="wangp-library-card" data-kind="{html.escape(item["kind"], quote=True)}" data-media-id="{media_id}" data-media-path="{media_path}">{checkbox}'
             f'<div class="wangp-library-preview">{cls._preview(item["path"], item["kind"])}</div>'
+            f'{play_badge}'
+            f'{actions}'
             f'<div class="wangp-library-card-info"><strong title="{name}">{name}</strong>'
             f'<span>{kind} · {workspaces}</span></div></article>'
         )
@@ -260,15 +298,35 @@ class MediaLibraryPlugin(WAN2GPPlugin):
             request = json.loads(payload)
         except (TypeError, json.JSONDecodeError) as error:
             raise ValueError("Invalid Library action.") from error
-        if not isinstance(request, dict) or request.get("action") != "pick":
+        if not isinstance(request, dict):
+            raise ValueError("Unknown Library action.")
+        if request.get("action") == "pick":
+            return (
+                self._render_library(state, picker=True),
+                True,
+                [],
+                gr.update(visible=False),
+                gr.update(visible=False),
+                "",
+            )
+        store = self._store(state)
+        workspaces = self._workspace_store(state)
+        if request.get("action") == "favorite":
+            favorite = request.get("favorite")
+            store.set_favorite(workspaces, request.get("id"), favorite)
+            message = "Added to favorites." if favorite else "Removed from favorites."
+        elif request.get("action") == "trash":
+            store.trash_media(workspaces, [request.get("id")])
+            message = "Moved to Trash."
+        else:
             raise ValueError("Unknown Library action.")
         return (
-            self._render_library(state, picker=True),
-            True,
+            self._render_library(state),
+            False,
             [],
             gr.update(visible=False),
             gr.update(visible=False),
-            "",
+            message,
         )
 
     def _handle_library_selection(self, value, picker_mode):

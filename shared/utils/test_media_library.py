@@ -55,6 +55,40 @@ def test_library_indexes_media_across_workspaces_and_deduplicates_paths(tmp_path
     assert len(clip["workspaces"]) == 2
 
 
+def test_favorites_sort_first_and_can_be_removed(tmp_path):
+    older = tmp_path / "outputs" / "older.png"
+    newer = tmp_path / "outputs" / "newer.png"
+    older.parent.mkdir(parents=True)
+    older.write_bytes(b"older")
+    newer.write_bytes(b"newer")
+    workspaces = _workspace_store(tmp_path / "workspaces", {"video": [str(older), str(newer)]})
+    store = MediaLibraryStore(tmp_path / "library")
+    items = store.media_items(workspaces)
+    older_item = next(item for item in items if item["name"] == "older.png")
+
+    store.set_favorite(workspaces, older_item["id"], True)
+
+    assert store.media_items(workspaces)[0]["id"] == older_item["id"]
+    assert store.media_items(workspaces)[0]["favorite"] is True
+    store.set_favorite(workspaces, older_item["id"], False)
+    assert store.media_items(workspaces)[0]["name"] == "newer.png"
+
+
+def test_library_indexes_saved_generation_settings(tmp_path):
+    media = tmp_path / "outputs" / "clip.mp4"
+    media.parent.mkdir(parents=True)
+    media.write_bytes(b"video")
+    workspaces = _workspace_store(tmp_path / "workspaces", {"video": [str(media)]})
+    workspace_id = workspaces.catalog()[0]["id"]
+    record = workspaces.get(workspace_id)
+    record["gallery"][VIDEO.settings_key][0] = {"model_type": "test-model", "prompt": "test prompt"}
+    workspaces.save(workspace_id, record["gallery"])
+
+    item = MediaLibraryStore(tmp_path / "library").media_items(workspaces)[0]
+
+    assert item["settings"] == {"model_type": "test-model", "prompt": "test prompt"}
+
+
 def test_trash_and_restore_moves_media_bundle_including_companion_ledger(tmp_path):
     media = _write_video(tmp_path / "outputs" / "clip.mp4")
     workspaces = _workspace_store(tmp_path / "workspaces", {"video": [str(media)]})

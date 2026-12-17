@@ -1976,8 +1976,10 @@ class WAN2GPApplication:
         self.tab_to_plugin_map: Dict[str, WAN2GPPlugin] = {}
         self.all_rendered_tabs: List[gr.Tab] = []
         self.enabled_plugins: List[str] = []
+        self.wgp_globals: Dict[str, Any] = {}
 
     def initialize_plugins(self, wgp_globals: dict):
+        self.wgp_globals = wgp_globals
         if not hasattr(self, 'plugin_manager'):
             return
 

@@ -6,9 +6,9 @@
     const basePath = window.WanGPAppLaunch?.base || new URL(window.gradio_config?.root || '/', location.href).pathname.replace(/\/?$/, '/');
     const catalogKey = 'wangp.appDiscovery.catalog:' + (window.WanGPAppLaunch?.base || new URL(window.gradio_config?.root || '/', location.href).pathname.replace(/\/?$/, '/'));
     const sidebarOrderKey = 'wangp.sidebarOrder:' + (window.WanGPAppLaunch?.base || new URL(window.gradio_config?.root || '/', location.href).pathname.replace(/\/?$/, '/'));
-    let current = 'plugin_library', opener;
+    let current = 'plugin_library', opener, runtimeMetrics = null;
     let draggedEntry = null, orderBeforeDrag = '';
-    let lastCssText = '', cssLoadWarningShown = false, autoHiddenDismissed = false;
+    let lastCssText = '', cssLoadWarningShown = false, autoHiddenDismissed = false, autoHiddenBand = null;
     function storageGet(key) {
         try { return localStorage.getItem(key); } catch (_) { return null; }
     }
@@ -76,12 +76,22 @@
     }
     function updateAutoHidden(shell) {
         const width = window.innerWidth;
-        const shouldAutoHide = (width > 760 && width <= 900) || width <= 560;
-        if (!shouldAutoHide || (width > 560 && width <= 760)) autoHiddenDismissed = false;
+        const band = width <= 560 ? 'small' : width <= 900 ? 'compact' : 'full';
+        if (band !== autoHiddenBand) {
+            autoHiddenBand = band;
+            autoHiddenDismissed = false;
+        }
+        const shouldAutoHide = band !== 'full';
+        const autoHidden = shouldAutoHide && !autoHiddenDismissed;
         document.documentElement.classList.toggle(
             'wangp-sidebar-auto-hidden',
-            shouldAutoHide && !autoHiddenDismissed
+            autoHidden
         );
+        if (autoHidden) {
+            const button = shell.querySelector('.app-bar-collapse');
+            button?.setAttribute('aria-label', 'Expand sidebar');
+            if (button) button.title = 'Expand sidebar';
+        }
     }
     function initializeControls(shell) {
         if (shell.dataset.controlsReady === 'true') return;
@@ -113,6 +123,98 @@
             button.setAttribute('aria-label', button.title);
         }
         if (save) storageSet('wangp.colorMode', dark ? 'dark' : 'light');
+    }
+    function formatDuration(seconds, clock = false) {
+        seconds = Math.max(0, Math.floor(Number(seconds) || 0));
+        if (clock) {
+            const hours = Math.floor(seconds / 3600);
+            return `${String(hours).padStart(2, '0')}h${String(Math.floor(seconds % 3600 / 60)).padStart(2, '0')}m${String(seconds % 60).padStart(2, '0')}s`;
+        }
+        if (seconds >= 365 * 86400) return `${Math.floor(seconds / (365 * 86400))}y`;
+        if (seconds >= 30 * 86400) return `${Math.floor(seconds / (30 * 86400))}m`;
+        if (seconds >= 7 * 86400) return `${Math.floor(seconds / (7 * 86400))}w`;
+        if (seconds >= 86400) return `${Math.floor(seconds / 86400)}d`;
+        const hours = Math.floor(seconds / 3600);
+        const minutes = Math.floor(seconds % 3600 / 60);
+        const rest = seconds % 60;
+        if (hours) return `${hours}h${minutes}m${rest}s`;
+        if (minutes) return `${minutes}m${rest}s`;
+        return `${rest}s`;
+    }
+    function renderRuntimeDetails(data) {
+        const panel = host()?.querySelector('[data-runtime-panel]');
+        const skeleton = panel?.querySelector('[data-runtime-skeleton]');
+        const details = panel?.querySelector('[data-runtime-details]');
+        if (!panel || !skeleton || !details) return;
+        if (!data.metrics) {
+            skeleton.hidden = false;
+            details.hidden = true;
+            return;
+        }
+        skeleton.hidden = true;
+        details.hidden = false;
+        details.replaceChildren();
+        const add = (tag, className, text) => {
+            const node = document.createElement(tag);
+            if (className) node.className = className;
+            if (text !== undefined) node.textContent = text;
+            details.append(node);
+            return node;
+        };
+        add('h3', 'wangp-runtime-model', data.model || 'No model loaded');
+        const session = add('div', 'wangp-runtime-session');
+        const sessionTitle = document.createElement('u');
+        sessionTitle.textContent = 'Session Duration';
+        session.append(sessionTitle);
+        const dot = document.createElement('span');
+        dot.className = `wangp-runtime-dot is-${data.status || 'idle'}`;
+        dot.setAttribute('aria-label', data.status || 'idle');
+        session.append(dot);
+        add('p', '', `Current Generation: ${formatDuration(data.active ? data.elapsed : 0, true)}`);
+        add('p', '', `Previous Generation: ${formatDuration(data.previousElapsed || 0, true)}`);
+        const stop = add('button', 'wangp-runtime-stop', 'Stop Generation');
+        stop.type = 'button';
+        stop.dataset.runtimeStop = '';
+        const metrics = add('div', 'wangp-runtime-metrics');
+        for (const [label, key] of [['Disk', 'disk'], ['RAM', 'ram'], ['CPU', 'cpu'], ['GPU', 'gpu']]) {
+            const row = document.createElement('span');
+            row.textContent = `${label}: ${data.metrics[key] || 'Unavailable'}`;
+            metrics.append(row);
+        }
+    }
+    function runtime(value) {
+        let data;
+        try { data = JSON.parse(value || '{}'); } catch (_) { return; }
+        const shell = host();
+        if (!shell || typeof data !== 'object' || data === null) return;
+        if (data.metrics) runtimeMetrics = data.metrics;
+        else if (runtimeMetrics) data.metrics = runtimeMetrics;
+        const indicator = shell.querySelector('[data-runtime-toggle]');
+        if (indicator && data.status) {
+            indicator.classList.remove('is-running', 'is-stopped', 'is-idle');
+            indicator.classList.add(`is-${data.status}`);
+            indicator.querySelector('[data-runtime-duration]').textContent = formatDuration(data.elapsed);
+            indicator.setAttribute('aria-label', `Generation status: ${data.status}, ${formatDuration(data.elapsed)}`);
+        }
+        const temporary = shell.querySelector('[data-temporary-toggle]');
+        if (temporary && typeof data.temporary === 'boolean') {
+            temporary.classList.toggle('is-active', data.temporary);
+            temporary.setAttribute('aria-pressed', String(data.temporary));
+            temporary.setAttribute('aria-label', data.temporary ? 'Disable Temporary Mode' : 'Enable Temporary Mode');
+            temporary.title = data.temporary ? 'Temporary Mode is on' : 'Temporary Mode is off';
+        }
+        if (!shell.querySelector('[data-runtime-panel]')?.hidden) renderRuntimeDetails(data);
+    }
+    function toggleRuntimePanel() {
+        const shell = host();
+        const panel = shell?.querySelector('[data-runtime-panel]');
+        if (!panel) return;
+        panel.hidden = !panel.hidden;
+        if (!panel.hidden) {
+            runtimeMetrics = null;
+            renderRuntimeDetails({});
+            setTimeout(() => send('wangp_runtime_request', {metrics: true}), 80);
+        }
     }
     async function refreshLiveStylesheet() {
         const style = root().querySelector('#wangp-app-bar-styles');
@@ -269,7 +371,8 @@
                 }
             } else activate('media_gen');
             this.changed();
-        }
+        },
+        runtime
     };
     document.addEventListener('click', event => {
         const button = event.target.closest('button');
@@ -290,6 +393,19 @@
             }, {once: true});
             return;
         }
+        if (button?.hasAttribute('data-runtime-toggle')) {
+            toggleRuntimePanel();
+            return;
+        }
+        if (button?.hasAttribute('data-temporary-toggle')) {
+            send('wangp_temporary_mode_request', {enabled: !button.classList.contains('is-active')});
+            return;
+        }
+        if (button?.hasAttribute('data-runtime-stop')) {
+            button.disabled = true;
+            send('wangp_stop_generation_request', {});
+            return;
+        }
         if (button?.hasAttribute('data-theme-toggle')) {
             setTheme(host(), !document.documentElement.classList.contains('dark'));
             return;
@@ -297,6 +413,34 @@
         if (button?.hasAttribute('data-library-pick')) {
             window.WanGPAppBar.navigate(button.dataset.appRoute);
             send('wangp_library_action', {action: 'pick'});
+            return;
+        }
+        if (button?.hasAttribute('data-library-menu-toggle')) {
+            const card = button.closest('.wangp-library-card');
+            const menu = card?.querySelector('.wangp-library-menu');
+            if (menu) menu.hidden = !menu.hidden;
+            card?.classList.toggle('is-actions-open', menu ? !menu.hidden : false);
+            return;
+        }
+        if (button?.hasAttribute('data-library-download-toggle')) {
+            const options = button.parentElement?.querySelector('.wangp-library-download-options');
+            if (options) options.hidden = !options.hidden;
+            return;
+        }
+        if (button?.dataset.libraryAction) {
+            const card = button.closest('.wangp-library-card');
+            if (!card) return;
+            const action = button.dataset.libraryAction;
+            if (action === 'reuse') {
+                send('wangp_library_reuse', {id: card.dataset.mediaId});
+                window.WanGPAppBar.navigate('media_gen');
+                return;
+            }
+            send('wangp_library_action', {
+                action,
+                id: card.dataset.mediaId,
+                favorite: action === 'favorite' ? button.getAttribute('aria-pressed') !== 'true' : undefined
+            });
             return;
         }
         if (button?.dataset.appManagerMode) {
@@ -387,12 +531,56 @@
         commitSidebarOrder(list);
         layout();
     });
+    document.addEventListener('click', event => {
+        const shell = host();
+        if (!shell || window.innerWidth > 900 || shell.contains(event.target)) return;
+        if (document.documentElement.classList.contains('wangp-sidebar-auto-hidden')) return;
+        autoHiddenDismissed = false;
+        document.documentElement.classList.add('wangp-sidebar-auto-hidden');
+        setCollapsed(shell, true);
+        layout();
+    }, true);
     document.addEventListener('change', event => {
         const path = event.composedPath ? event.composedPath() : [];
         const target = path.find(node => node instanceof Element && node.matches('[data-library-select], [data-trash-select]'));
         const checkbox = target || (event.target instanceof Element ? event.target.closest('[data-library-select], [data-trash-select]') : null);
         if (checkbox?.matches('[data-library-select]')) syncSelection('[data-library-select]:checked', 'wangp_library_selected');
         if (checkbox?.matches('[data-trash-select]')) syncSelection('[data-trash-select]:checked', 'wangp_trash_selected');
+    });
+    document.addEventListener('pointerover', event => {
+        const card = event.target.closest?.('.wangp-library-card');
+        if (!card || card.contains(event.relatedTarget) || event.pointerType !== 'mouse') return;
+        const video = card.querySelector('[data-preview-video]');
+        if (!video) return;
+        clearTimeout(card._wangpPreviewTimer);
+        card._wangpPreviewTimer = setTimeout(() => {
+            video.play().catch(error => console.warn('Library video preview could not start.', error));
+        }, 2000);
+    });
+    document.addEventListener('pointerout', event => {
+        const card = event.target.closest?.('.wangp-library-card');
+        if (!card || card.contains(event.relatedTarget)) return;
+        clearTimeout(card._wangpPreviewTimer);
+        const video = card.querySelector('[data-preview-video]');
+        if (video) {
+            video.pause();
+            video.currentTime = 0;
+        }
+        card.classList.remove('is-actions-open');
+        const menu = card.querySelector('.wangp-library-menu');
+        if (menu) menu.hidden = true;
+    });
+    document.addEventListener('click', event => {
+        if (window.matchMedia('(hover: none)').matches) {
+            const card = event.target.closest?.('.wangp-library-card');
+            if (card && !event.target.closest('button, a, input, audio')) {
+                card.classList.toggle('is-actions-open');
+            }
+        }
+        if (!event.target.closest('.wangp-library-card')) {
+            document.querySelectorAll('.wangp-library-menu:not([hidden])').forEach(menu => menu.hidden = true);
+            document.querySelectorAll('.wangp-library-card.is-actions-open').forEach(card => card.classList.remove('is-actions-open'));
+        }
     });
     document.addEventListener('keydown', event => {
         const backdrop = host()?.querySelector('.app-welcome-backdrop');
@@ -422,6 +610,9 @@
     window.addEventListener('focus', refresh);
     window.addEventListener('storage', event => { if (event.key === catalogKey) refresh(); });
     window.addEventListener('resize', layout);
+    window.setInterval(() => {
+        if (!document.hidden) send('wangp_runtime_request', {});
+    }, 1000);
     document.fonts.addEventListener('loadingdone', layout);
     lastCssText = root().querySelector('#wangp-app-bar-styles')?.textContent || '';
     refreshLiveStylesheet();

@@ -802,13 +802,9 @@ user-select: text;
 .gradio-container {
     min-height: 100vh;
     background-color: #fff !important;
-    background-image: radial-gradient(circle, rgb(0 0 0 / 28%) 1px, transparent 1.2px) !important;
-    background-size: 24px 24px !important;
-    background-attachment: fixed;
 }
 .dark .gradio-container {
     background-color: #000 !important;
-    background-image: radial-gradient(circle, rgb(255 255 255 / 30%) 1px, transparent 1.2px) !important;
 }
 .rule-row { margin-bottom: calc(8px * var(--wangp-ui-scale)); align-items: center !important; display: flex; gap: calc(8px * var(--wangp-ui-scale)); }
 .rule-card { background-color: var(--background-fill-secondary); padding: calc(8px * var(--wangp-ui-scale)) calc(12px * var(--wangp-ui-scale)); border-radius: calc(6px * var(--wangp-ui-scale)); border: 1px solid var(--border-color-primary); flex-grow: 1; margin-bottom: 0 !important; }

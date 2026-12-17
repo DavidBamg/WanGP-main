@@ -22,6 +22,7 @@ class MediaLibraryStore:
         self.root = Path(root).resolve()
         self.collections_root = self.root / "collections"
         self.trash_root = self.root / "trash"
+        self.favorites_path = self.root / "favorites.json"
         self.lock = threading.RLock()
 
     @staticmethod
@@ -67,29 +68,61 @@ class MediaLibraryStore:
         return hashlib.sha256(os.fsencode(normalized)).hexdigest()[:32]
 
     def media_items(self, workspaces):
+        favorites = self._favorites()
         items = {}
         for workspace in workspaces.catalog():
             record = workspaces.get(workspace["id"])
             for source in GALLERY_SOURCES:
-                for media_path in record["gallery"].get(source.files_key, []):
+                paths = record["gallery"].get(source.files_key, [])
+                settings = record["gallery"].get(source.settings_key, [])
+                for index, media_path in enumerate(paths):
                     if not isinstance(media_path, str) or not os.path.isfile(media_path):
                         continue
                     key = os.path.normcase(os.path.abspath(media_path))
                     item = items.get(key)
                     if item is None:
                         path = Path(media_path)
+                        media_id = self._media_id(media_path)
                         item = {
-                            "id": self._media_id(media_path),
+                            "id": media_id,
                             "path": media_path,
                             "name": path.name,
                             "kind": get_media_kind(media_path),
                             "workspaces": [],
                             "modified": path.stat().st_mtime,
+                            "favorite": media_id in favorites,
+                            "settings": None,
                         }
                         items[key] = item
+                    if item["settings"] is None and isinstance(settings, list) and index < len(settings) and isinstance(settings[index], dict):
+                        item["settings"] = settings[index]
                     if workspace["name"] not in item["workspaces"]:
                         item["workspaces"].append(workspace["name"])
-        return sorted(items.values(), key=lambda item: (-item["modified"], item["name"].casefold()))
+        return sorted(items.values(), key=lambda item: (not item["favorite"], -item["modified"], item["name"].casefold()))
+
+    def _favorites(self):
+        if not self.favorites_path.exists():
+            return set()
+        record = self._read_json(self.favorites_path)
+        values = record.get("items")
+        if not isinstance(values, list) or any(not isinstance(item, str) or not _ID_RE.fullmatch(item) for item in values):
+            raise ValueError("Invalid media-library favorites record.")
+        return set(values)
+
+    def set_favorite(self, workspaces, media_id, favorite):
+        media_id = self._validate_id(media_id)
+        if not isinstance(favorite, bool):
+            raise ValueError("Favorite state must be true or false.")
+        with self.lock:
+            if media_id not in {item["id"] for item in self.media_items(workspaces)}:
+                raise ValueError("The selected media changed. Refresh the Library and try again.")
+            favorites = self._favorites()
+            if favorite:
+                favorites.add(media_id)
+            else:
+                favorites.discard(media_id)
+            self._write_json(self.favorites_path, {"items": sorted(favorites)})
+        return favorite
 
     def _selected_media(self, workspaces, media_ids):
         if not isinstance(media_ids, (list, tuple)) or not media_ids:

@@ -1,11 +1,14 @@
 # Copyright (c) 2026 DeepBeepMeep - part of WanGP, WanGP Community License 2.0 (see LICENSE.txt)
 """App navigation over the native Gradio tabs, retaining their event contracts."""
 import json
+import shutil
+import time
 from html import escape
 from pathlib import Path
 from threading import Lock
 
 import gradio as gr
+import psutil
 from shared.gradio.app_icons import ICONS, icon
 from shared.utils.bundled_apps import FEATURED_APPS, VISITED_KEY, review_featured_app, visit_featured_app
 from shared.utils.plugins import SYSTEM_PLUGINS, plugin_navigation
@@ -29,6 +32,10 @@ class AppBar:
             self.route = gr.Textbox(elem_id="wangp_app_route")
             self.review = gr.Textbox(elem_id="wangp_app_review")
             self.refresh = gr.Textbox(elem_id="wangp_app_refresh")
+            self.runtime_request = gr.Textbox(elem_id="wangp_runtime_request")
+            self.runtime_data = gr.Textbox(value="{}", elem_id="wangp_runtime_data")
+            self.temporary_mode_request = gr.Textbox(elem_id="wangp_temporary_mode_request")
+            self.stop_generation_request = gr.Textbox(elem_id="wangp_stop_generation_request")
             self.visited = gr.Textbox(value="[]")
         controls.parent.children.remove(controls)
         controls.parent = tabs.parent
@@ -62,9 +69,132 @@ class AppBar:
         self.root.load(fn=None, js="() => {" + ASSETS.joinpath("app_navigation.js").read_text(encoding="utf-8") + "window.WanGPAppBar.refresh(); }")
         self.route.change(fn=None, inputs=[self.route], js="(value) => window.WanGPAppBar.commitRoute(value)")
         self.visited.change(fn=None, inputs=[self.visited], js="(value) => window.WanGPAppBar.visited(value)")
+        self.runtime_request.change(
+            fn=self._runtime_status,
+            inputs=[self.runtime_request, self.state],
+            outputs=[self.runtime_data],
+            queue=False,
+            show_progress="hidden",
+        ).then(fn=None, inputs=[self.runtime_data], js="(value) => window.WanGPAppBar?.runtime(value)")
+        self.temporary_mode_request.change(
+            fn=self._set_temporary_mode,
+            inputs=[self.temporary_mode_request, self.state],
+            outputs=[self.runtime_data],
+            queue=False,
+            show_progress="hidden",
+        ).then(fn=None, inputs=[self.runtime_data], js="(value) => window.WanGPAppBar?.runtime(value)")
+        self.stop_generation_request.change(
+            fn=self._stop_generation,
+            inputs=[self.stop_generation_request, self.state],
+            outputs=[self.runtime_data],
+            queue=False,
+            show_progress="hidden",
+        ).then(fn=None, inputs=[self.runtime_data], js="(value) => window.WanGPAppBar?.runtime(value)")
         manager = self.app.plugin_manager.plugins["plugin_manager"]
         self.review.change(fn=self._review, inputs=[self.review], outputs=manager.on_tab_outputs, show_progress="hidden").then(fn=None, inputs=[self.review], js="(value) => window.WanGPAppBar.reviewed(value)")
         self.refresh.change(fn=lambda _: manager.refresh_html(), inputs=[self.refresh], outputs=manager.on_tab_outputs, queue=False, show_progress="hidden").then(fn=None, js="() => window.WanGPAppBar?.refresh()")
+
+    def _runtime_status(self, request, state):
+        try:
+            payload = json.loads(request or "{}")
+        except (TypeError, json.JSONDecodeError) as error:
+            raise ValueError("Invalid runtime-status request.") from error
+        if not isinstance(payload, dict):
+            raise ValueError("Invalid runtime-status request.")
+
+        gen = state.get("gen", {}) if isinstance(state, dict) else {}
+        if not isinstance(gen, dict):
+            gen = {}
+        started = gen.get("generation_started_at")
+        active = bool(gen.get("in_progress")) and isinstance(started, (int, float))
+        elapsed = max(0, int(time.time() - started)) if active else max(0, int(gen.get("last_generation_duration", 0)))
+        last_status = gen.get("last_generation_status", "idle")
+        status = "running" if active else "stopped" if last_status in ("aborted", "error", "stopped") else "idle"
+        model_type = gen.get("loaded_model_type")
+        get_model_name = self.app.wgp_globals.get("get_model_name")
+        model_name = str(get_model_name(model_type) if model_type and callable(get_model_name) else model_type or "No model loaded")
+        result = {
+            "active": active,
+            "elapsed": elapsed,
+            "previousElapsed": max(0, int(gen.get("last_generation_duration", 0))),
+            "status": status,
+            "model": model_name,
+            "temporary": bool(gen.get("temporary_mode")),
+        }
+        if payload.get("metrics"):
+            result["metrics"] = AppBar._resource_metrics(state)
+        return json.dumps(result)
+
+    @staticmethod
+    def _resource_metrics(state):
+        ram = psutil.virtual_memory()
+        cpu = psutil.cpu_percent(interval=0.1)
+        host = None
+        gen = state.get("gen", {}) if isinstance(state, dict) else {}
+        try:
+            from shared.utils.workspace_storage import host_for_gen
+            host = host_for_gen(gen) if isinstance(gen, dict) else None
+        except (ImportError, RuntimeError) as error:
+            print(f"WanGP runtime metrics: workspace lookup unavailable: {error}")
+        disk_root = host.workspaces.root if host is not None else Path.cwd()
+        try:
+            disk_free = shutil.disk_usage(disk_root).free
+            disk_label = f"{disk_free / 2**30:.1f} GiB"
+        except OSError as error:
+            disk_label = f"Unavailable ({error})"
+
+        gpu_free = gpu_total = 0
+        gpu_error = None
+        try:
+            import torch
+            if not torch.cuda.is_available():
+                gpu_error = "No CUDA devices available"
+            else:
+                for index in range(torch.cuda.device_count()):
+                    free, total = torch.cuda.mem_get_info(index)
+                    gpu_free += int(free)
+                    gpu_total += int(total)
+        except (ImportError, RuntimeError, AssertionError) as error:
+            gpu_error = str(error)
+
+        return {
+            "cpu": f"{cpu:.0f}%",
+            "ram": f"{ram.available / 2**30:.1f} GiB free",
+            "disk": disk_label,
+            "gpu": f"{gpu_free / 2**30:.1f} / {gpu_total / 2**30:.1f} GiB free" if gpu_total else f"Unavailable ({gpu_error})",
+        }
+
+    @staticmethod
+    def _set_temporary_mode(request, state):
+        try:
+            payload = json.loads(request or "{}")
+        except (TypeError, json.JSONDecodeError) as error:
+            raise ValueError("Invalid Temporary Mode request.") from error
+        if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
+            raise ValueError("Invalid Temporary Mode request.")
+        gen = state.get("gen", {}) if isinstance(state, dict) else {}
+        if not isinstance(gen, dict):
+            raise ValueError("WanGP generation state is unavailable.")
+        if payload["enabled"]:
+            raise gr.Error(
+                "Temporary Mode cannot be enabled safely yet: generation outputs still use file-based writers. "
+                "No mode change was made, so output will not be mislabeled as RAM-only."
+            )
+        gen["temporary_mode"] = payload["enabled"]
+        return json.dumps({"temporary": payload["enabled"]})
+
+    def _stop_generation(self, request, state):
+        try:
+            payload = json.loads(request or "{}")
+        except (TypeError, json.JSONDecodeError) as error:
+            raise ValueError("Invalid stop-generation request.") from error
+        if not isinstance(payload, dict):
+            raise ValueError("Invalid stop-generation request.")
+        abort_generation = self.app.wgp_globals.get("abort_generation")
+        if not callable(abort_generation):
+            raise RuntimeError("The generation-abort action is unavailable.")
+        abort_generation(state, notify=False)
+        return self._runtime_status("{}", state)
 
     def _review(self, value):
         action = json.loads(value)
@@ -201,5 +331,22 @@ class AppBar:
             <div class="app-bar-overflow" hidden><button type="button" class="app-bar-more" aria-label="More Apps" title="More Apps" aria-expanded="false">{icon('more')}</button><div class="app-bar-menu" hidden>{''.join(apps)}</div></div>
             <div class="app-bar-bottom">{manager_entry or ""}<div class="app-bar-grid">{''.join(bottom_entries)}<button type="button" class="app-bar-mode" data-theme-toggle aria-label="Toggle color mode" title="Toggle color mode">{icon("moon", "theme-moon")}{icon("sun", "theme-sun")}<span class="app-bar-label" data-label="Theme"><span>Theme</span></span></button>{trash_entry or ""}</div></div>
             </nav>
+            <header class="wangp-workspace-header" aria-label="WanGP runtime controls">
+                <button type="button" class="wangp-temporary-toggle" data-temporary-toggle aria-label="Enable Temporary Mode" title="Temporary Mode">
+                    <svg class="temporary-icon temporary-icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7h14l-2-4H7zM3 8h18"/><path d="M2 11h2m16 0h2M4 11h6v2a3 3 0 0 1-6 0zm10 0h6v2a3 3 0 0 1-6 0zm-4 1h4"/></svg>
+                    <svg class="temporary-icon temporary-icon-on" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 7h14l-2-4H7L5 7Zm-2 1h18v2H3zM2 11h2v1H2zm18 0h2v1h-2zM4 11h6v2a3 3 0 0 1-6 0zm10 0h6v2a3 3 0 0 1-6 0zm-4 1h4v1h-4z"/></svg>
+                </button>
+                <div class="wangp-runtime-control">
+                    <button type="button" class="wangp-runtime-indicator is-idle" data-runtime-toggle aria-label="Generation status" title="Generation status">
+                        <span data-runtime-duration>00s</span>
+                    </button>
+                    <section class="wangp-runtime-panel" data-runtime-panel hidden aria-label="Generation and system status">
+                        <div class="wangp-runtime-skeleton" data-runtime-skeleton aria-hidden="true">
+                            <span></span><span></span><span></span>
+                        </div>
+                        <div data-runtime-details hidden></div>
+                    </section>
+                </div>
+            </header>
             <div class="wangp-addon-route-status" role="status" hidden></div>
             <div class="app-welcome-backdrop" hidden><section class="app-welcome" role="dialog" aria-modal="true" aria-label="Plugin Details"><button type="button" class="app-welcome-close" aria-label="Close Introduction" title="Close">&times;</button>{intros}</section></div>'''

@@ -8039,6 +8039,7 @@ def generate_media(
     if model_type != transformer_type or reload_needed or profile != loaded_profile or config != loaded_config or compilation != loaded_compile or compute_quantization(override_values) != loaded_quantization:
         if saver is not None and saver.pending() and nvenc_in_use(server_config.get("video_output_codec", None)):
             saver.wait(raise_error=False)  # NVENC's VRAM would be read as another program's by the loading decisions (preload)
+        gen.pop("loaded_model_type", None)
         release_model()
         send_cmd("status", "Loading...")
         def loading_progress(phase, completed, total, model_id):
@@ -8056,6 +8057,7 @@ def generate_media(
         send_cmd("status", "Model Loaded")
         send_cmd("refresh_models", get_unique_id())
         reload_needed=  False
+    gen["loaded_model_type"] = model_type
     vae_upsampler_handler = upsampler_api.find_vae_upsampler(spatial_upsampling)
     vae_upsampler_session = None
     if vae_upsampler_handler is not None and hasattr(vae_upsampler_handler, "prepare_vae_upsampler"):
@@ -9886,6 +9888,7 @@ def generate_media(
        trans2.cache = None
     if keeps_models_loaded(model_def) and (gen.get("abort", False) or queued_model_type_after(gen, task) != model_type):
         offloadobj.unload_all()  # kept loaded only for the next queued task of the same model
+        gen.pop("loaded_model_type", None)
  
     def remove_generation_files(audio_tracks=control_audio_tracks + source_audio_tracks, temp_filenames_list=temp_filenames_list):
         cleanup_temp_audio_files(audio_tracks)
@@ -9986,6 +9989,11 @@ def _process_tasks(state):
 
     def release_gen():
         set_main_generation_running(state, False)
+        generation_started_at = gen.pop("generation_started_at", None)
+        if isinstance(generation_started_at, (int, float)):
+            gen["last_generation_duration"] = max(0, time.time() - generation_started_at)
+        if gen.get("last_generation_status") != "error":
+            gen["last_generation_status"] = "aborted" if notification_run.aborted else "complete"
         if not gpu_acquired:
             return
         with gen_lock:
@@ -9996,6 +10004,8 @@ def _process_tasks(state):
                 set_generation_state(gen, process_status=None)
 
     start_time = time.time()
+    gen["generation_started_at"] = start_time
+    gen["last_generation_status"] = "running"
     notification_run = notifications.start_queue(gen, len(queue))
 
     global gen_in_progress
@@ -10119,6 +10129,7 @@ def _process_tasks(state):
         elif cmd == "info":
             gr.Info(data)
         elif cmd == "error": 
+            gen["last_generation_status"] = "error"
             notification_run.fail(str(data))
             record_queue_error(state, queue, data)
             queue.clear()
@@ -11664,6 +11675,46 @@ def use_video_settings(state, input_file_list, choice, source):
         gr.Info(f"Please Select a File")
 
     return gr.update(), gr.update()
+
+
+def load_library_media_settings(state, payload):
+    try:
+        request = json.loads(payload or "{}")
+    except (TypeError, json.JSONDecodeError) as error:
+        raise gr.Error("Invalid Library reuse request.") from error
+    media_id = request.get("id") if isinstance(request, dict) else None
+    if not isinstance(media_id, str):
+        raise gr.Error("The Library item is no longer available.")
+    gen = get_gen_info(state)
+    host = workspace_storage.host_for_gen(gen)
+    if host is None or host.workspaces is None:
+        raise gr.Error("The saved-media Library needs the active WanGP workspace store.")
+    from shared.utils.media_library import MediaLibraryStore
+    store = MediaLibraryStore(host.workspaces.root / ".media_library")
+    item = next((entry for entry in store.media_items(host.workspaces) if entry["id"] == media_id), None)
+    if item is None:
+        raise gr.Error("The Library item changed. Refresh the Library and try again.")
+    if not isinstance(item.get("settings"), dict) or "model_type" not in item["settings"]:
+        raise gr.Error("This Library item has no reusable generation settings.")
+
+    source = source_for_path(item["path"])
+    files_key, settings_key = source.files_key, source.settings_key
+    had_files, had_settings = files_key in gen, settings_key in gen
+    old_files, old_settings = gen.get(files_key), gen.get(settings_key)
+    gen[files_key], gen[settings_key] = [item["path"]], [item["settings"]]
+    try:
+        return use_video_settings(state, [item["path"]], 0, source.id)
+    finally:
+        if had_files:
+            gen[files_key] = old_files
+        else:
+            gen.pop(files_key, None)
+        if had_settings:
+            gen[settings_key] = old_settings
+        else:
+            gen.pop(settings_key, None)
+
+
 def update_loras_url_cache(lora_dir, loras_selected, return_URLs = False):
     if loras_selected is None:
         return None
@@ -14531,6 +14582,7 @@ def generate_media_tab(update_form = False, state_dict = None, ui_defaults = Non
                 selected_video_time_input = gr.Text(interactive= False, visible=False, elem_id="selected_video_time_input" if main_bridge_elem_ids else None)
                 refresh_models_trigger = gr.Text(interactive= False, visible=False)
                 refresh_form_trigger = gr.Text(interactive= False, visible=False)
+                library_reuse_input = gr.Text(interactive=False, visible=False, elem_id="wangp_library_reuse")
                 fill_wizard_prompt_trigger = gr.Text(interactive= False, visible=False)
                 save_form_trigger = gr.Text(interactive= False, visible=False)
                 gallery_source = gr.Text(interactive= False, visible=False)
@@ -14847,6 +14899,13 @@ def generate_media_tab(update_form = False, state_dict = None, ui_defaults = Non
                 inputs =[target_state] + gen_inputs,
                 outputs= None
             ).then( fn=use_video_settings, inputs =[state, output, last_choice, gr.State("video")] , outputs= [refresh_form_trigger, model_choice_target])
+            library_reuse_input.change(
+                fn=load_library_media_settings,
+                inputs=[state, library_reuse_input],
+                outputs=[refresh_form_trigger, model_choice_target],
+                queue=False,
+                show_progress="hidden",
+            )
 
             gr.on( triggers=[video_info_extract_audio_settings_btn.click], fn=validate_wizard_prompt,
                 inputs= [state, wizard_prompt_activated_var, wizard_variables_var,  prompt, wizard_prompt, *prompt_vars] ,
