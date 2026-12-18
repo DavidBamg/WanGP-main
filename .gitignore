@@ -48,6 +48,7 @@ deepy_sessions/
 /user_skills/
 /envs.json
 /workspaces/
+/library/
 
 # Local engineering specifications and tests must never be committed.
 /specs/

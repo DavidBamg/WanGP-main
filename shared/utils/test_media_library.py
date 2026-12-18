@@ -129,8 +129,10 @@ def test_collection_delete_trashes_only_collection_copies(tmp_path):
     store = MediaLibraryStore(tmp_path / "library")
     item = store.media_items(workspaces)[0]
 
-    collection = store.create_collection(workspaces, "Favorites", [item["id"]])
+    collection = store.create_collection(workspaces, "Favorites", [item["id"]], color="#12aBcD")
     copied = collection["items"][0]["path"]
+    assert collection["color"] == "#12abcd"
+    assert store.collections()[0]["color"] == "#12abcd"
     assert copied != str(media)
     assert media.is_file()
     assert copied and Path(copied).is_file()
@@ -145,6 +147,20 @@ def test_collection_delete_trashes_only_collection_copies(tmp_path):
     assert restored == {"kind": "collection", "name": "Favorites"}
     assert store.collection(collection["id"])["items"][0]["path"] == copied
     assert media.is_file()
+
+
+def test_legacy_collection_without_color_gets_default_color(tmp_path):
+    media = _write_video(tmp_path / "outputs" / "clip.mp4")
+    workspaces = _workspace_store(tmp_path / "workspaces", {"video": [str(media)]})
+    store = MediaLibraryStore(tmp_path / "library")
+    item = store.media_items(workspaces)[0]
+    collection = store.create_collection(workspaces, "Legacy", [item["id"]])
+    manifest = store._collection_dir(collection["id"]) / "collection.json"
+    record = store._read_json(manifest)
+    record.pop("color")
+    store._write_json(manifest, record)
+
+    assert MediaLibraryStore(tmp_path / "library").collection(collection["id"])["color"] == "#ff8a24"
 
 
 def test_trash_purges_at_fifteen_day_boundary(tmp_path):

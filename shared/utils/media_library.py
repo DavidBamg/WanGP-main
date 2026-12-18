@@ -14,7 +14,9 @@ from shared.utils.utils import get_media_kind
 from shared.utils.workspace_storage import bundle_files, copy_bundle
 
 TRASH_RETENTION_DAYS = 15
+DEFAULT_COLLECTION_COLOR = "#ff8a24"
 _ID_RE = re.compile(r"^[0-9a-f]{32}$")
+_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
 class MediaLibraryStore:
@@ -150,7 +152,13 @@ class MediaLibraryStore:
         record = self._read_json(manifest_path)
         if record.get("id") != collection_id or not isinstance(record.get("name"), str) or not isinstance(record.get("items"), list):
             raise ValueError(f"Invalid collection record: {collection_id}")
-        return record
+        return {**record, "color": self._collection_color(record.get("color", DEFAULT_COLLECTION_COLOR))}
+
+    @staticmethod
+    def _collection_color(color):
+        if not isinstance(color, str) or not _COLOR_RE.fullmatch(color):
+            raise ValueError("Choose a valid collection color.")
+        return color.lower()
 
     def collections(self):
         with self.lock:
@@ -164,6 +172,7 @@ class MediaLibraryStore:
                 records.append({
                     "id": record["id"],
                     "name": record["name"],
+                    "color": record["color"],
                     "count": len(record["items"]),
                     "created_at": record["created_at"],
                 })
@@ -210,14 +219,15 @@ class MediaLibraryStore:
             del record["items"][original_count:]
             raise
 
-    def create_collection(self, workspaces, name, media_ids):
+    def create_collection(self, workspaces, name, media_ids, color=DEFAULT_COLLECTION_COLOR):
         name = self._collection_name(name)
+        color = self._collection_color(color)
         with self.lock:
             media_items = self._selected_media(workspaces, media_ids)
             collection_id = uuid.uuid4().hex
             directory = self._collection_dir(collection_id)
             directory.mkdir(parents=True, exist_ok=False)
-            record = {"id": collection_id, "name": name, "created_at": time.time(), "items": []}
+            record = {"id": collection_id, "name": name, "color": color, "created_at": time.time(), "items": []}
             try:
                 self._copy_into_collection(directory, record, media_items)
                 self._write_json(directory / "collection.json", record)

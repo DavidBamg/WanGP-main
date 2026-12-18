@@ -18,6 +18,12 @@ STORAGE_KEY = 'workspace_storage_mode'
 ROOT_KEY = 'workspaces_dir'
 MODES = ('shared', 'dedicated')
 OUTPUT_KEYS = ('save_path', 'image_save_path', 'audio_save_path', 'mesh_save_path')
+LIBRARY_OUTPUT_FOLDERS = {
+    'save_path': 'videos',
+    'image_save_path': 'images',
+    'audio_save_path': 'audio',
+    'mesh_save_path': '3d',
+}
 GALLERY_KEYS = ('current_gallery_source', 'selected_video_time', *(key for source in GALLERY_SOURCES for key in (source.files_key, source.settings_key, source.selected_key, source.last_selected_key)))
 _hosts = weakref.WeakValueDictionary()
 _execution = ContextVar('wangp_workspace', default=None)
@@ -25,6 +31,27 @@ _background = ContextVar('wangp_workspace_background', default=None)
 _copy_lock = threading.RLock()
 _live_lock = threading.Lock()
 _live = {}  # (host id, workspace id) -> [gallery, users] while operations record outside the visible gallery
+
+
+def normalize_output_paths(config, installation_root):
+    root = Path(installation_root).resolve()
+    legacy_default = (root / 'outputs').resolve()
+
+    def is_legacy_default(value):
+        if not isinstance(value, (str, os.PathLike)) or not value:
+            return False
+        path = Path(value)
+        if not path.is_absolute():
+            path = root / path
+        return path.resolve() == legacy_default
+
+    save_path_is_default = 'save_path' not in config or is_legacy_default(config['save_path'])
+    for key, folder in LIBRARY_OUTPUT_FOLDERS.items():
+        if key not in config:
+            config[key] = str(root / 'library' / folder) if save_path_is_default or key == 'save_path' else config['save_path']
+        elif is_legacy_default(config[key]):
+            config[key] = str(root / 'library' / folder)
+    return config
 
 
 def register_host(host):

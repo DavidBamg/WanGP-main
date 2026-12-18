@@ -3005,8 +3005,10 @@ if not Path(config_load_filename).is_file():
         "transformer_types": [], 
         "transformer_quantization": "int8",
         "text_encoder_quantization" : "int8",
-        "save_path": "outputs",  
-        "image_save_path": "outputs",  
+        "save_path": os.path.join(wgp_root, "library", "videos"),
+        "image_save_path": os.path.join(wgp_root, "library", "images"),
+        "audio_save_path": os.path.join(wgp_root, "library", "audio"),
+        "mesh_save_path": os.path.join(wgp_root, "library", "3d"),
         "compile" : "cudagraph",
         "metadata_type": "metadata",
         "boost" : 1,
@@ -3052,7 +3054,6 @@ if not Path(config_load_filename).is_file():
         "prompt_enhancer_temperature": 0.6,
         "prompt_enhancer_top_p": 0.9,
         "prompt_enhancer_randomize_seed": True,
-        "audio_save_path": "outputs",
         **notifications.default_config(),
         "welcome_popup": {"new_user": True},
     }
@@ -3122,17 +3123,12 @@ def _normalize_profile_defaults(config):
     return config["video_profile"], config["image_profile"], config["audio_profile"]
 
 def _normalize_output_paths(config):
-    if "save_path" not in config:
-        config["save_path"] = "outputs"
-    if "image_save_path" not in config:
-        config["image_save_path"] = config["save_path"]
-    if "audio_save_path" not in config:
-        config["audio_save_path"] = config["save_path"]
-    if "mesh_save_path" not in config:
-        config["mesh_save_path"] = config["save_path"]
+    workspace_storage.normalize_output_paths(config, wgp_root)
 
 _normalize_profile_defaults(server_config)
 _normalize_output_paths(server_config)
+for output_key in workspace_storage.OUTPUT_KEYS:
+    os.makedirs(server_config[output_key], exist_ok=True)
 server_config.pop("lm_decoder_engine", None)  # no longer a choice: LM decoders use every optimization supported (resolve_lm_features)
 
 from preprocessing.matanyone.utils.model_assets import migrate_matanyone_install
@@ -7914,6 +7910,7 @@ def generate_media(
 
     global wan_model, offloadobj, reload_needed, loaded_config, kept_loras
     gen = get_gen_info(state)
+    generation_id = task.setdefault("generation_id", str(time.time_ns()))
     # videos saved while the next window, sample or queued task is generated; the previous task's last outputs may still be saved
     saver = gen.get("background_saver")
     if saver is not None and (not server_config.get("background_video_save", False) or saver.writes_any(task["params"].values())):
@@ -9836,6 +9833,7 @@ def generate_media(
                 configs["generation_time"] = round(end_time-start_time)
                 configs["creation_date"] = datetime.fromtimestamp(end_time).isoformat(timespec="seconds")
                 configs["creation_timestamp"] = int(end_time)
+                configs["generation_id"] = generation_id
                 # if sample_is_image: configs["is_image"] = True
                 keep_intermediate_windows = server_config.get("keep_intermediate_sliding_windows", 1)
                 record_kwargs = dict(embedded_images=embedded_images, replaced_file=live_stream.gallery_file(video_file) or (None if keep_intermediate_windows else previous_window_path), notify_generation=not sliding_window or keep_intermediate_windows or window_no == total_windows, output_role="intermediate" if sliding_window and window_no < total_windows else "final")
@@ -16018,6 +16016,6 @@ if __name__ == "__main__":
         server_name=server_name,
         server_port=server_port,
         share=args.share,
-        allowed_paths=list({save_path, image_save_path, audio_save_path, mesh_save_path, args.workspaces_dir or server_config.get('workspaces_dir') or os.path.join(wgp_root, 'workspaces'), os.path.join(wgp_root, 'shared', 'gradio', 'app_bar.css'), "icons", os.path.join("shared", "gradio", "vendor")}),
+        allowed_paths=list({save_path, image_save_path, audio_save_path, mesh_save_path, args.workspaces_dir or server_config.get('workspaces_dir') or os.path.join(wgp_root, 'workspaces'), os.path.join(wgp_root, 'library'), os.path.join(wgp_root, 'shared', 'gradio', 'app_bar.css'), "icons", os.path.join("shared", "gradio", "vendor")}),
     )
     close_application()

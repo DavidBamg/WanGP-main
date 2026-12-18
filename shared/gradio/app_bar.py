@@ -193,6 +193,9 @@ class AppBar:
             raise ValueError("Invalid stop-generation request.") from error
         if not isinstance(payload, dict):
             raise ValueError("Invalid stop-generation request.")
+        gen = state.get("gen", {}) if isinstance(state, dict) else {}
+        if not isinstance(gen, dict) or not gen.get("in_progress"):
+            raise gr.Error("No generation is currently running.")
         abort_generation = self.app.wgp_globals.get("abort_generation")
         if not callable(abort_generation):
             raise RuntimeError("The generation-abort action is unavailable.")
@@ -289,7 +292,7 @@ class AppBar:
             if target == "plugin_library":
                 apps.append(
                     f'<div class="app-bar-entry app-bar-entry-action" data-app-entry="{escape(target, quote=True)}" data-app-plugin="{escape(pid, quote=True)}" data-app-persist-plugin="false" draggable="true">'
-                    f'{button}<button type="button" class="app-bar-action" data-library-pick data-app-route="{escape(target, quote=True)}" aria-label="Select media for a collection" title="Select media for a collection">{icon("plus")}</button></div>'
+                    f'{button}<button type="button" class="app-bar-action" data-library-selection-toggle data-app-route="{escape(target, quote=True)}" aria-label="Toggle multi-select mode" title="Toggle multi-select mode">{icon("plus")}</button></div>'
                 )
             elif pid == "plugin_manager":
                 enable_available = bool(enableable_plugin_ids - enabled)
@@ -335,20 +338,86 @@ class AppBar:
             <div class="app-bar-bottom">{manager_entry or ""}<div class="app-bar-grid">{''.join(bottom_entries)}<button type="button" class="app-bar-mode" data-theme-toggle aria-label="Toggle color mode" title="Toggle color mode">{icon("moon", "theme-moon")}{icon("sun", "theme-sun")}<span class="app-bar-label" data-label="Theme"><span>Theme</span></span></button>{trash_entry or ""}</div></div>
             </nav>
             <header class="wangp-workspace-header" aria-label="WanGP runtime controls">
-                <button type="button" class="wangp-temporary-toggle" data-temporary-toggle aria-label="Enable Temporary Mode" title="Temporary Mode">
-                    <svg class="temporary-icon temporary-icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7h14l-2-4H7zM3 8h18"/><path d="M2 11h2m16 0h2M4 11h6v2a3 3 0 0 1-6 0zm10 0h6v2a3 3 0 0 1-6 0zm-4 1h4"/></svg>
-                    <svg class="temporary-icon temporary-icon-on" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 7h14l-2-4H7L5 7Zm-2 1h18v2H3zM2 11h2v1H2zm18 0h2v1h-2zM4 11h6v2a3 3 0 0 1-6 0zm10 0h6v2a3 3 0 0 1-6 0zm-4 1h4v1h-4z"/></svg>
-                </button>
-                <div class="wangp-runtime-control">
-                    <button type="button" class="wangp-runtime-indicator is-idle" data-runtime-toggle aria-label="Generation status" title="Generation status">
-                        <span data-runtime-duration>00s</span>
+                <div class="wangp-library-header-tools" data-library-header-tools hidden>
+                    <label class="wangp-library-search">
+                        <span class="sr-only">Search Library</span>
+                        <button type="button" data-library-search-toggle aria-label="Collapse Library search" title="Collapse Library search">
+                            <svg class="wangp-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
+                            <svg class="wangp-search-collapse-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m14 6-6 6 6 6"/><path d="M8 12h11"/></svg>
+                        </button>
+                        <input type="search" data-library-search autocomplete="off" aria-label="Search your Library">
+                        <button type="button" data-library-search-clear aria-label="Cancel search" title="Cancel search">×</button>
+                    </label>
+                    <div class="wangp-library-header-action">
+                        <button type="button" data-library-filter-toggle aria-expanded="false" aria-label="Filter Library" title="Filter Library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 7.25H19.5L13.5 14.345V19.25L10.5 20.75V14.345L4.5 7.25Z"/><line x1="2" y1="3.32609" x2="22.5" y2="3.32609"/><line x1="21.1956" y1="5.32609" x2="3.69556" y2="5.32609"/><line x1="1" y1="1.32609" x2="23" y2="1.32609"/></svg></button>
+                        <section class="wangp-library-header-popover wangp-library-filter-popover" data-library-filter hidden aria-label="Filter Library">
+                            <strong class="wangp-filter-title">{icon("filter")} Filters</strong>
+                            <div class="wangp-filter-kinds">
+                                <label><input type="checkbox" value="video" data-filter-kind checked> Videos</label>
+                                <label><input type="checkbox" value="avatar" data-filter-kind checked> Avatars</label>
+                                <label><input type="checkbox" value="image" data-filter-kind checked> Images</label>
+                                <label><input type="checkbox" value="audio" data-filter-kind checked> Audios</label>
+                                <label><input type="checkbox" value="3d" data-filter-kind checked> 3D</label>
+                                <label><input type="checkbox" value="collection" data-filter-kind checked> Collections</label>
+                            </div>
+                            <div class="wangp-filter-options">
+                                <strong>Assets</strong>
+                                <div class="wangp-filter-options-grid">
+                                    <label><input type="checkbox" value="favorites" data-filter-asset> Favorites</label>
+                                    <label><input type="checkbox" value="uploaded" data-filter-asset checked> Uploaded</label>
+                                    <label><input type="checkbox" value="generated" data-filter-asset checked> Generated</label>
+                                </div>
+                            </div>
+                            <div class="wangp-filter-options">
+                                <strong>Resolution</strong>
+                                <div class="wangp-filter-options-grid">
+                                    <label><input type="checkbox" value="256p" data-filter-resolution checked> 256p</label>
+                                    <label><input type="checkbox" value="540p" data-filter-resolution checked> 540p</label>
+                                    <label><input type="checkbox" value="320p" data-filter-resolution checked> 320p</label>
+                                    <label><input type="checkbox" value="720p" data-filter-resolution checked> 720p</label>
+                                    <label><input type="checkbox" value="384p" data-filter-resolution checked> 384p</label>
+                                    <label><input type="checkbox" value="1080p" data-filter-resolution checked> 1080p</label>
+                                    <label><input type="checkbox" value="480p" data-filter-resolution checked> 480p</label>
+                                    <label><input type="checkbox" value="4.2MP" data-filter-resolution checked> 4.2MP+</label>
+                                </div>
+                            </div>
+                            <div class="wangp-filter-sort">
+                                <strong>Sort by</strong>
+                                <label><input type="radio" name="wangp-library-sort" value="newest" checked> Newest</label>
+                                <label><input type="radio" name="wangp-library-sort" value="oldest"> Oldest</label>
+                            </div>
+                            <small data-library-filter-count></small>
+                        </section>
+                    </div>
+                </div>
+                <div class="wangp-workspace-header-actions">
+                    <div class="wangp-library-header-action">
+                        <button type="button" class="wangp-library-upload-button" data-library-upload aria-label="Upload media" title="Upload media">{icon("plus")}</button>
+                    </div>
+                    <div class="wangp-library-header-action">
+                        <button type="button" class="wangp-library-info-button" data-library-info-toggle aria-expanded="false" aria-label="Library information" title="Library information">{icon("info")}</button>
+                        <section class="wangp-library-header-popover wangp-library-info-popover" data-library-info hidden role="dialog" aria-modal="true" aria-label="About the Library">
+                            <button type="button" data-library-popover-close aria-label="Close information">×</button>
+                            <strong>Your Library</strong>
+                            <p>Generated and uploaded media is collected here. Search or filter by type, preview videos, favorite items, reuse their settings, or move them to Trash.</p>
+                            <p>Use the + button or drop supported media onto this page to add files.</p>
+                        </section>
+                    </div>
+                    <button type="button" class="wangp-temporary-toggle" data-temporary-toggle aria-label="Enable Temporary Mode" title="Temporary Mode">
+                        <svg class="temporary-icon temporary-icon-off" viewBox="0 0 21 18" fill="none" aria-hidden="true"><path d="M0.633301 9.49997V9.40757C0.633301 8.75904 1.17005 8.2333 1.81857 8.2333C2.25254 8.2333 2.65589 7.98812 2.84997 7.59997C3.04404 7.21182 3.44076 6.96663 3.87472 6.96663H4.4333M4.4333 6.96663V3.79997V1.26663C4.4333 0.916854 4.71685 0.633301 5.06663 0.633301H6.3333H7.59997H9.49997H13.9333H14.5666H14.8085C15.066 0.633301 15.3198 0.693233 15.5501 0.80835C16.1118 1.08922 16.4666 1.66335 16.4666 2.29139V2.5333V3.79997V5.69997V6.96663M4.4333 6.96663H15.8333H16.4666M16.4666 6.96663C16.8722 6.96663 17.2611 7.12772 17.5478 7.41447L17.7333 7.59997L17.9188 7.78547C18.2055 8.07221 18.5944 8.2333 19 8.2333C19.3497 8.2333 19.6333 8.51685 19.6333 8.86663V9.49997" stroke-width="1.26667" stroke="currentColor"/><circle cx="5.0666" cy="13.9333" r="3.48333" stroke-width="0.633333" stroke="currentColor"/><circle cx="15.1999" cy="13.9333" r="3.48333" stroke-width="0.633333" stroke="currentColor"/><line x1="8.2334" y1="13.9333" x2="12.0334" y2="13.9333" stroke-width="1.26667" stroke="currentColor"/></svg>
+                        <svg class="temporary-icon temporary-icon-on" viewBox="0 0 21 18" fill="none" aria-hidden="true"><path d="M0.633301 9.49997V9.40757C0.633301 8.75904 1.17005 8.2333 1.81857 8.2333C2.25254 8.2333 2.65589 7.98812 2.84997 7.59997C3.04404 7.21182 3.44076 6.96663 3.87472 6.96663H4.4333M4.4333 6.96663V3.79997V1.26663C4.4333 0.916854 4.71685 0.633301 5.06663 0.633301H6.3333H7.59997H9.49997H13.9333H14.5666H14.8085C15.066 0.633301 15.3198 0.693233 15.5501 0.80835C16.1118 1.08922 16.4666 1.66335 16.4666 2.29139V2.5333V3.79997V5.69997V6.96663M4.4333 6.96663H15.8333H16.4666M16.4666 6.96663C16.8722 6.96663 17.2611 7.12772 17.5478 7.41447L17.7333 7.59997L17.9188 7.78547C18.2055 8.07221 18.5944 8.2333 19 8.2333C19.3497 8.2333 19.6333 8.51685 19.6333 8.86663V9.49997" stroke-width="1.26667" stroke="currentColor"/><circle cx="5.0666" cy="13.9333" r="3.48333" fill="currentColor" stroke-width="0.633333" stroke="currentColor"/><circle cx="15.1999" cy="13.9333" r="3.48333" fill="currentColor" stroke-width="0.633333" stroke="currentColor"/><line x1="8.2334" y1="13.9333" x2="12.0334" y2="13.9333" stroke-width="1.26667" stroke="currentColor"/></svg>
                     </button>
-                    <section class="wangp-runtime-panel" data-runtime-panel hidden aria-label="Generation and system status">
-                        <div class="wangp-runtime-skeleton" data-runtime-skeleton aria-hidden="true">
-                            <span></span><span></span><span></span>
-                        </div>
-                        <div data-runtime-details hidden></div>
-                    </section>
+                    <div class="wangp-runtime-control">
+                        <button type="button" class="wangp-runtime-indicator is-idle" data-runtime-toggle aria-expanded="false" aria-label="Generation status" title="Generation status">
+                            <span data-runtime-duration>00s</span>
+                        </button>
+                        <section class="wangp-runtime-panel" data-runtime-panel hidden aria-label="Generation and system status">
+                            <div class="wangp-runtime-skeleton" data-runtime-skeleton aria-hidden="true">
+                                <span></span><span></span><span></span>
+                            </div>
+                            <div data-runtime-details hidden></div>
+                        </section>
+                    </div>
                 </div>
             </header>
             <div class="wangp-addon-route-status" role="status" hidden></div>

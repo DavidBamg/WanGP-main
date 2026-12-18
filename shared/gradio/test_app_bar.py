@@ -59,3 +59,11 @@ def test_temporary_mode_enable_fails_closed():
         AppBar._set_temporary_mode('{"enabled":true}', state)
 
     assert state["gen"].get("temporary_mode") is None
+
+
+def test_stop_generation_rejects_idle_state_without_aborting():
+    app_bar = _app_bar()
+    app_bar.app.wgp_globals["abort_generation"] = lambda *args, **kwargs: pytest.fail("idle generation must not be aborted")
+
+    with pytest.raises(gr.Error, match="No generation is currently running"):
+        app_bar._stop_generation("{}", {"gen": {"in_progress": False}})

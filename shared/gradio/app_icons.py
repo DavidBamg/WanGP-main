@@ -27,6 +27,7 @@ ICONS = {
     "sample": '<path class="sample-scribble" d="M4 16c2-9 4 4 6-4s4 8 6-1 3 2 4-3"/><path class="sample-pencil" d="m17 6 3-3 2 2-3 3m-2-2 2 2"/>',
     "trash": '<path class="trash-lid" d="M4 7h16M9 7V4h6v3"/><path d="m6 7 1 13h10l1-13M10 11v5m4-5v5"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
+    "filter": '<path d="M4 5h16M7 12h10m-7 7h4"/><circle cx="8" cy="5" r="1.5"/><circle cx="14" cy="12" r="1.5"/><circle cx="10" cy="19" r="1.5"/>',
     "minus": '<path d="M5 12h14"/>',
     "moon": '<path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5a8.6 8.6 0 1 0 12 12Z"/>',
     "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/>',
